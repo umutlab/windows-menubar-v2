@@ -1,194 +1,97 @@
 # Windows MenuBar v2
 
-<div align="center">
+![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)
+![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
+![License](https://img.shields.io/badge/License-MPL--2.0-brightgreen)
 
-![Windows MenuBar](https://img.shields.io/badge/Windows-MenuBar-0078D4?style=for-the-badge&logo=windows&logoColor=white)
-![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)
-![C#](https://img.shields.io/badge/C%23-12.0-239120?style=for-the-badge&logo=csharp&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
+Windows'a macOS tarzı bir üst menü çubuğu ekler: saat ve takvim, hava durumu, ağ, ses, medya kontrolü ve temalar.
 
-**macOS tarzı şık ve güçlü bir üst menü çubuğu deneyimi Windows'ta!**
+> Bu depo, [06eren/windows-menubar-v2](https://github.com/06eren/windows-menubar-v2) projesinin güvenlik ve hata düzeltmeleri içeren bir forkudur.
 
-[İndir](#-kurulum) · [Özellikler](#-özellikler) · [Kullanım](#-kullan%C4%B1m) · [Katkıda Bulun](#-katk%C4%B1da-bulun)
+![Menü çubuğu, koyu tema](docs/images/bar.png)
 
-</div>
+![Menü çubuğu, Ocean teması](docs/images/bar-ocean.png)
 
----
+![Menü çubuğu, Aurora teması](docs/images/bar-aurora.png)
 
-## Genel Bakış
+## Ekran görüntüleri
 
-Windows MenuBar, Windows işletim sisteminize macOS benzeri minimalist ve işlevsel bir üst menü çubuğu kazandırır. Hafif, performanslı ve özelleştirilebilir tasarımıyla masaüstü deneyiminizi bir üst seviyeye taşır.
+| Takvim | Görünüm ayarları | Davranış ayarları |
+|:---:|:---:|:---:|
+| ![Takvim paneli](docs/images/takvim.png) | ![Tema, saydamlık, yükseklik ve konum ayarları](docs/images/ayarlar.png) | ![Gösterge, monitör ve şarkı sözü ayarları](docs/images/ayarlar-davranis.png) |
+
+Görseller, medya kontrolü kapatılarak ve örnek konum (Ankara) seçilerek alınmıştır.
 
 ## Özellikler
 
-### Temel Özellikler
-
-- **Sistem Saati & Takvim** - 12/24 saat formatı, Türkçe tarih, resmi tatiller
-- **Hava Durumu** - İl/ilçe bazlı, gerçek zamanlı meteoroloji verileri
-- **Ağ Yönetimi** - Wi-Fi ağları, sinyal gücü, Ethernet, VPN durumu
-- **Donanım İzleme** 
-  - Batarya seviyesi ve şarj durumu
-  - Ses seviyesi kontrolü (scroll ile ayarlama)
-  - Mikrofon ve kamera aktiflik göstergesi
-  - VPN bağlantı durumu
-- **Medya Kontrolü** - Spotify, YouTube ve diğer medya oynatıcılarını kontrol edin
-- **Bluetooth Yönetimi** - Cihaz eşleştirme ve bağlantı kontrolü
-
-### Gelişmiş Özellikler
-
-- **Animasyonlu Gradient Temalar** - Aurora, Sunset, Ocean, Wind
-- **Zamanlı Tema** - Gündüz/gece otomatik tema değişimi
-- **Duvar Kağıdı Adaptasyonu** - Duvar kağıdı rengine göre otomatik tema
-- **Tam Ekran Algılama** - Oyun ve videolarda otomatik gizlenme
-- **AppBar Docking** - Ekrana profesyonelce sabitlenme
-- **Bildirim Flash** - Yeni bildirimde görsel geri bildirim
-- **Sistem Tepsisi** - Minimize edildiğinde sistem tepsisinde çalışmaya devam eder
-
-### Kısayollar & Kontroller
-
-- **Scroll ile Ses** - Bar üzerinde scroll yaparak ses ayarlayın
-- **Çift Tık Minimize** - Boş alana çift tıklayarak tüm pencereleri minimize edin
-- **Sağ Tık Menüsü** - Hızlı erişim için bağlam menüsü
+- **Saat ve takvim:** 12/24 saat, Türkçe tarih, resmi tatiller
+- **Hava durumu:** il/ilçe seçimi, Open-Meteo verisi
+- **Ağ:** Wi-Fi listesi, bağlanma ve unutma, Ethernet ve VPN durumu
+- **Ses:** seviye göstergesi, bar üzerinde fare tekerleğiyle ayarlama, varsayılan çıkış cihazını izleme
+- **Donanım:** pil, parlaklık (destekleyen cihazlarda), mikrofon ve kamera göstergesi, eşleştirilmiş Bluetooth cihazları
+- **Medya:** Spotify, tarayıcı ve diğer oynatıcıları kontrol etme, isteğe bağlı şarkı sözleri
+- **Temalar:** hazır renkler, animasyonlu Aurora / Sunset / Ocean / Rüzgar, duvar kağıdı rengi, özel HEX, zamanlı tema
+- **Davranış:** tam ekranda gizlenme, otomatik gizlenme, çoklu monitör, Windows ile başlatma
+- **Kısayollar:** boş alana çift tık tüm pencereleri küçültür; sağ tık menüsünden ayarlar açılır
 
 ## Kurulum
 
-### Hazır Kurulum (Önerilen)
+Bu fork için hazır kurulum dosyası yayımlanmadı; kaynaktan derlenir.
 
-1. [Releases](https://github.com/06eren/windows-menubar-v2/releases) sayfasından en son sürümü indirin
-2. `Windows10MenuBar_Setup.exe` dosyasını çalıştırın
-3. Kurulum tamamlandığında uygulama otomatik başlayacaktır
+Gereksinimler: Windows 10 (19041+) veya Windows 11 ve [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
-### Gereksinimler
+```powershell
+git clone https://github.com/umutlab/windows-menubar-v2.git
+cd windows-menubar-v2
+git switch fix/security-and-bugs
+dotnet run --project Windows-10-MenuBar -c Release
+```
 
-- Windows 10 (19041+) veya Windows 11
-- .NET 10.0 Runtime
-- 50 MB boş disk alanı
-- 100 MB RAM
+Testler:
+
+```powershell
+dotnet test Windows-10-MenuBar.slnx
+```
 
 ## Kullanım
 
-### İlk Başlatma
+1. Ayarları açın: bar'a sağ tıklayın ya da sistem tepsisindeki simgeyi kullanın.
+2. **Hava Durumu Konumu** altından ilinizi seçin.
+3. **Görünüm** altından tema, saydamlık ve bar yüksekliğini ayarlayın.
 
-Uygulama başladığında ekranınızın üst kısmında bir menü çubuğu görünecektir. İlk kullanımda:
+Açık (şifresiz) Wi-Fi ağlarına bağlanmak için ikinci tıkla onay istenir.
 
-1. Hava durumu konumunuzu seçin (Ayarlar > Hava Durumu Konumu)
-2. Tercih ettiğiniz temayı seçin (Ayarlar > Görünüm)
-3. İsteğe bağlı olarak "Windows ile Başlat" seçeneğini aktifleştirin
+## Gizlilik
 
-### Ayarlar
+Uygulama şu dış servislere bağlanır:
 
-Ayarlar menüsüne üç şekilde erişebilirsiniz:
+- **Hava durumu:** il seçilmemişse genel IP adresiniz konum bulmak için `ipwho.is` servisine gider. İl seçerseniz bu istek yapılmaz; seçilen yer `nominatim.openstreetmap.org` üzerinde aranır. Hava verisi `api.open-meteo.com` adresinden alınır.
+- **Şarkı sözleri (varsayılan olarak kapalı):** açarsanız çalan parçanın sanatçı ve adı (tarayıcı videoları dahil) `lrclib.net` ve `genius.com` adreslerine gönderilir.
 
-- Bar'a sağ tıklayıp "Ayarlar" seçin
-- Sistem tepsisindeki ikona sağ tıklayıp "Ayarlar" seçin
-- Herhangi bir öğeye tıklayın (saat, hava durumu vb.)
+Ayarlar ve hata kayıtları yalnızca bilgisayarınızda, `%APPDATA%\Windows10MenuBar` klasöründe tutulur.
 
-### Özelleştirme
+## Bu forkta düzeltilenler
 
-**Temalar:**
-- Dark, Midnight, Blue, Purple, Forest, Glass
-- Animasyonlu: Aurora, Sunset, Ocean, Wind
-- Duvar Kağıdı Adaptasyonu (Otomatik)
-- Özel HEX renk kodu
-
-**Davranış:**
-- Zamanlı tema (gündüz açık, gece koyu)
-- Tam ekranda otomatik gizlenme
-- Windows ile otomatik başlatma
-- Bar yüksekliği ve şeffaflık ayarı
-
-## Performans Optimizasyonları
-
-Uygulama, sistem kaynaklarını en verimli şekilde kullanacak şekilde optimize edilmiştir:
-
-- **30 FPS Animasyon** - Düşük GPU kullanımı
-- **Akıllı Güncelleme** - Clock sadece dakika değiştiğinde güncellenir
-- **Background Priority** - UI thread asla bloke edilmez
-- **Memory Safe** - Proper dispose pattern, memory leak yok
-- **Optimized Polling** - Ağ/donanım kontrolleri 5-10 saniyede bir
-
-**Ortalama Sistem Kullanımı:**
-- CPU: %0.1-0.3 (idle)
-- RAM: ~60-80 MB
-- GPU: Minimal (30 FPS sınırlı)
+- Depodaki imzasız kurulum dosyası kaldırıldı.
+- Uydurma metin döndürebilen şarkı sözü kaynağı kaldırıldı.
+- Açık ağlara tek tıkla bağlanma engellendi.
+- Monitör takıp çıkarınca bar'ın kaybolması, ayarların kaydedilmemesi ve sessizce yutulan hatalar giderildi.
+- WPF-UI 4.3 ve NAudio 3.3 sürümlerine geçildi, birim testleri eklendi.
 
 ## Teknolojiler
 
-- **Dil:** C# 12.0
-- **Framework:** .NET 10.0
-- **UI:** WPF (Windows Presentation Foundation)
-- **Kütüphaneler:**
-  - CommunityToolkit.Mvvm - MVVM pattern
-  - WPF-UI - Modern UI controls
-  - NAudio - Audio control
-  - System.Management - Hardware monitoring
+C#, .NET 10, WPF, [WPF-UI](https://github.com/lepoco/wpfui), [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet), [NAudio](https://github.com/naudio/NAudio)
 
-## Katkıda Bulun
+## Planlanan özellikler
 
-Katkılarınızı bekliyoruz! Projeye katkıda bulunmak için:
-
-1. Fork edin
-2. Feature branch oluşturun (`git checkout -b feature/AmazingFeature`)
-3. Değişikliklerinizi commit edin (`git commit -m 'feat: Add AmazingFeature'`)
-4. Branch'inizi push edin (`git push origin feature/AmazingFeature`)
-5. Pull Request açın
-
-### Geliştirme
-
-```bash
-# Repository'yi klonlayın
-git clone https://github.com/06eren/windows-menubar-v2.git
-
-# Proje dizinine gidin
-cd windows-menubar-v2
-
-# Build edin
-cd Windows-10-MenuBar
-dotnet build
-
-# Çalıştırın
-dotnet run
-```
-
-## Planlanan Özellikler
-
-- [ ] CPU/RAM/Disk kullanım göstergesi
-- [ ] Ağ hızı monitörü (upload/download)
-- [ ] Pomodoro timer
+- [ ] Mikrofon susturma düğmesi ve ses çıkışı değiştirici
+- [ ] CPU / RAM / ağ hızı göstergesi
 - [ ] Pano geçmişi
-- [ ] Spotify şarkı sözleri
-- [ ] Widget sistemi
-- [ ] Tema marketplace
-- [ ] Çoklu dil desteği
-
-## Bilinen Sorunlar
-
-- Bazı durumlarda tam ekran algılama gecikebilir (fix: tam ekran tespiti optimize edildi)
-- İlk başlatmada hava durumu yüklenmesi 5-10 saniye sürebilir
+- [ ] Pomodoro zamanlayıcı
+- [ ] İngilizce dil desteği
 
 ## Lisans
 
-Bu proje MIT Lisansı altında lisanslanmıştır. Detaylar için [LICENSE](LICENSE) dosyasına bakın.
+[Mozilla Public License 2.0](LICENSE)
 
-## İletişim
-
-**Eren Arif Kargalıoğlu**
-
-- GitHub: [@06eren](https://github.com/06eren)
-- Project: [windows-menubar-v2](https://github.com/06eren/windows-menubar-v2)
-
-## Teşekkürler
-
-- [WPF-UI](https://github.com/lepoco/wpfui) - Modern WPF kontrolleri
-- [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) - MVVM framework
-- [NAudio](https://github.com/naudio/NAudio) - Audio library
-
----
-
-<div align="center">
-
-**Windows MenuBar'ı beğendiniz mi? ⭐ bırakın!**
-
-Made with ❤️ by [Eren Arif Kargalıoğlu](https://github.com/06eren)
-
-</div>
+Özgün proje: [Eren Arif Kargalıoğlu](https://github.com/06eren)

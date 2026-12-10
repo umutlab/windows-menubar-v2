@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Models;
 
 namespace Windows_10_MenuBar.Services;
@@ -15,14 +16,23 @@ namespace Windows_10_MenuBar.Services;
 /// </summary>
 public class LyricsService
 {
-    private static readonly HttpClient _http = new()
+    private static readonly HttpClient _http = CreateClient();
+
+    private static HttpClient CreateClient()
     {
-        Timeout = TimeSpan.FromSeconds(10)
-    };
+        var client = new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(10),
+            MaxResponseContentBufferSize = 5 * 1024 * 1024, // dev yanıtlar belleği doldurmasın
+        };
+        client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0");
+        return client;
+    }
 
     // Cache: "Artist - Title" -> LyricsInfo
     private readonly Dictionary<string, LyricsInfo> _cache = new();
     private readonly TimeSpan _cacheExpiration = TimeSpan.FromHours(24);
+    private readonly TimeSpan _notFoundExpiration = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Şarkı sözlerini al (cache'den veya API'den)
@@ -37,87 +47,27 @@ public class LyricsService
         // Cache kontrolü
         if (_cache.TryGetValue(cacheKey, out var cached))
         {
-            if (DateTime.Now - cached.CachedAt < _cacheExpiration)
+            if (DateTime.Now - cached.CachedAt < (cached.IsAvailable ? _cacheExpiration : _notFoundExpiration))
                 return cached;
             
             _cache.Remove(cacheKey);
         }
 
         // Yeni fetch
-        var lyrics = await FetchLyricsAsync(artist, title);
-        
-        if (lyrics != null)
+        // "Bulunamadı" da cache'lenir; yoksa medya her saniye yeniden istek attırır
+        var lyrics = await FetchLyricsAsync(artist, title) ?? new LyricsInfo
         {
-            lyrics.CachedAt = DateTime.Now;
-            
-            // LRC format parse et (eğer varsa)
-            lyrics.SyncedLyrics = ParseLrcFormat(lyrics.Lyrics);
-            
-            _cache[cacheKey] = lyrics;
-        }
+            Artist = artist,
+            Title = title,
+            Lyrics = "Şarkı sözleri bulunamadı 😔",
+            IsAvailable = false
+        };
+
+        lyrics.CachedAt = DateTime.Now;
+        lyrics.SyncedLyrics = lyrics.IsAvailable ? LrcParser.Parse(lyrics.Lyrics) : null;
+        _cache[cacheKey] = lyrics;
 
         return lyrics;
-    }
-
-    /// <summary>
-    /// LRC format şarkı sözlerini parse et
-    /// Format: [mm:ss.xx]Lyric text
-    /// </summary>
-    private List<LyricLine>? ParseLrcFormat(string lyrics)
-    {
-        if (string.IsNullOrEmpty(lyrics))
-            return null;
-
-        var lines = new List<LyricLine>();
-        var lrcPattern = @"\[(\d{2}):(\d{2})(?:\.(\d{2}))?\](.*)";
-        
-        bool hasLrcFormat = false;
-
-        foreach (var line in lyrics.Split('\n'))
-        {
-            var match = Regex.Match(line.Trim(), lrcPattern);
-            if (match.Success)
-            {
-                hasLrcFormat = true;
-                int minutes = int.Parse(match.Groups[1].Value);
-                int seconds = int.Parse(match.Groups[2].Value);
-                int milliseconds = match.Groups[3].Success ? int.Parse(match.Groups[3].Value) * 10 : 0;
-                string text = match.Groups[4].Value.Trim();
-
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    lines.Add(new LyricLine
-                    {
-                        Time = new TimeSpan(0, 0, minutes, seconds, milliseconds),
-                        Text = text
-                    });
-                }
-            }
-        }
-
-        // LRC formatı yoksa, normal lyrics'i satır satır 3 saniye arayla ekle (fallback)
-        if (!hasLrcFormat && !string.IsNullOrEmpty(lyrics))
-        {
-            var lyricsLines = lyrics.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-            double secondsPerLine = 3.0; // Her satır 3 saniye
-            
-            for (int i = 0; i < lyricsLines.Length; i++)
-            {
-                var text = lyricsLines[i].Trim();
-                if (!string.IsNullOrWhiteSpace(text) && 
-                    !text.Contains("bulunamadı") && 
-                    !text.Contains("yüklenemedi"))
-                {
-                    lines.Add(new LyricLine
-                    {
-                        Time = TimeSpan.FromSeconds(i * secondsPerLine),
-                        Text = text
-                    });
-                }
-            }
-        }
-
-        return lines.Count > 0 ? lines : null;
     }
 
     /// <summary>
@@ -139,23 +89,7 @@ public class LyricsService
                 return lrcLyrics;
             }
 
-            // 2. LRCGET (alternatif LRC source)
-            lrcLyrics = await FetchLrcGetAsync(artist, title);
-            if (lrcLyrics != null)
-            {
-                System.Diagnostics.Debug.WriteLine($"Lyrics found: LRCGET - {artist} - {title}");
-                return lrcLyrics;
-            }
-
-            // 3. Musixmatch (community lyrics)
-            var mxmLyrics = await FetchMusixmatchAsync(artist, title);
-            if (mxmLyrics != null)
-            {
-                System.Diagnostics.Debug.WriteLine($"Lyrics found: Musixmatch - {artist} - {title}");
-                return mxmLyrics;
-            }
-
-            // 4. Genius (fallback - text only)
+            // 2. Genius (fallback - text only)
             System.Diagnostics.Debug.WriteLine($"Trying Genius fallback for {artist} - {title}");
             return await FetchGeniusLyricsAsync(artist, title);
         }
@@ -218,98 +152,6 @@ public class LyricsService
                         Lyrics = text,
                         IsAvailable = true
                     };
-                }
-            }
-        }
-        catch { }
-        
-        return null;
-    }
-
-    /// <summary>
-    /// Musixmatch community lyrics (ücretsiz public API)
-    /// </summary>
-    private async Task<LyricsInfo?> FetchMusixmatchAsync(string artist, string title)
-    {
-        try
-        {
-            // Musixmatch public search endpoint
-            var query = Uri.EscapeDataString($"{artist} {title}");
-            var url = $"https://apic-desktop.musixmatch.com/ws/1.1/macro.subtitles.get?format=json&q={query}&user_language=en";
-            
-            _http.DefaultRequestHeaders.Clear();
-            _http.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0");
-            
-            var response = await _http.GetStringAsync(url);
-            using var doc = JsonDocument.Parse(response);
-            
-            // Lyrics path: message.body.macro_calls.track.subtitles.get.message.body.subtitle_list
-            if (doc.RootElement.TryGetProperty("message", out var message) &&
-                message.TryGetProperty("body", out var body) &&
-                body.TryGetProperty("macro_calls", out var macros))
-            {
-                foreach (var call in macros.EnumerateObject())
-                {
-                    if (call.Value.TryGetProperty("message", out var callMsg) &&
-                        callMsg.TryGetProperty("body", out var callBody) &&
-                        callBody.TryGetProperty("subtitle_list", out var subList) &&
-                        subList.GetArrayLength() > 0)
-                    {
-                        var firstSub = subList[0];
-                        if (firstSub.TryGetProperty("subtitle", out var subtitle) &&
-                            subtitle.TryGetProperty("subtitle_body", out var subBody))
-                        {
-                            var lrcText = subBody.GetString();
-                            if (!string.IsNullOrEmpty(lrcText))
-                            {
-                                return new LyricsInfo
-                                {
-                                    Artist = artist,
-                                    Title = title,
-                                    Lyrics = lrcText,
-                                    IsAvailable = true
-                                };
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        catch { }
-        
-        return null;
-    }
-
-    /// <summary>
-    /// Alternative LRC source - LRCGET
-    /// </summary>
-    private async Task<LyricsInfo?> FetchLrcGetAsync(string artist, string title)
-    {
-        try
-        {
-            var query = Uri.EscapeDataString($"{artist} {title}");
-            var url = $"https://lrcget.com/api/search?q={query}";
-            
-            var response = await _http.GetStringAsync(url);
-            using var doc = JsonDocument.Parse(response);
-            
-            if (doc.RootElement.TryGetProperty("results", out var results) && 
-                results.GetArrayLength() > 0)
-            {
-                var firstResult = results[0];
-                if (firstResult.TryGetProperty("lrc", out var lrc))
-                {
-                    var lrcText = lrc.GetString();
-                    if (!string.IsNullOrEmpty(lrcText))
-                    {
-                        return new LyricsInfo
-                        {
-                            Artist = artist,
-                            Title = title,
-                            Lyrics = lrcText,
-                            IsAvailable = true
-                        };
-                    }
                 }
             }
         }
@@ -389,7 +231,7 @@ public class LyricsService
                         continue;
 
                     var urlString = url.GetString();
-                    if (!string.IsNullOrEmpty(urlString) && urlString.Contains("genius.com"))
+                    if (TrustedUrl.IsHttpsOnHost(urlString, "genius.com"))
                         return urlString;
                 }
             }
@@ -406,7 +248,7 @@ public class LyricsService
             // Genius HTML'inden lyrics div'ini bul
             // Lyrics genellikle data-lyrics-container="true" attribute'una sahip div'lerde
             var lyricsPattern = @"<div[^>]*data-lyrics-container=""true""[^>]*>(.*?)</div>";
-            var matches = Regex.Matches(html, lyricsPattern, RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            var matches = Regex.Matches(html, lyricsPattern, RegexOptions.Singleline | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
 
             if (matches.Count == 0)
                 return null;

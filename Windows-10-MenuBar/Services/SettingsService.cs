@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Models;
 
 namespace Windows_10_MenuBar.Services;
@@ -27,9 +28,15 @@ public static class SettingsService
             {
                 var json = File.ReadAllText(_settingsFile);
                 Current = JsonSerializer.Deserialize<BarSettings>(json) ?? new BarSettings();
+                SettingsSanitizer.Sanitize(Current);
             }
         }
-        catch { Current = new BarSettings(); }
+        catch (Exception ex)
+        {
+            Log.Error("ayarlar okunamadı", ex);
+            Current = new BarSettings();
+            Backup(); // sonraki Save() kullanıcının dosyasını ezecek
+        }
     }
 
     public static void Save()
@@ -38,9 +45,18 @@ public static class SettingsService
         {
             Directory.CreateDirectory(_settingsDir);
             var json = JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_settingsFile, json);
+            // Yarım yazılmış dosya tüm ayarları sıfırlamasın
+            var temp = _settingsFile + ".tmp";
+            File.WriteAllText(temp, json);
+            File.Move(temp, _settingsFile, overwrite: true);
         }
-        catch { }
+        catch (Exception ex) { Log.Error("ayarlar kaydedilemedi", ex); }
+    }
+
+    private static void Backup()
+    {
+        try { File.Copy(_settingsFile, _settingsFile + ".bak", overwrite: true); }
+        catch (Exception ex) { Log.Error("ayar yedeği alınamadı", ex); }
     }
 
     // ── Predefined Themes ──

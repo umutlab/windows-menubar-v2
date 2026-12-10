@@ -120,11 +120,23 @@ public partial class MainWindow
 
     // ── WndProc ───────────────────────────────────────────────────────────────
 
+    private static readonly int TaskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegisterWindowMessage(string message);
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WM_WINDOWPOSCHANGING = 0x0046;
         const int WM_SYSCOMMAND = 0x0112;
         const int SC_CLOSE = 0xF060;
+
+        // Explorer yeniden başlayınca ayrılan alan kaybolur; yeniden kaydol
+        if (msg == TaskbarCreatedMessage)
+        {
+            AppBarInterop.Forget(hwnd);
+            AppBarInterop.RegisterBar(this, _viewModel.Settings.BarHeight);
+        }
 
         // Alt+F4 veya X butonu - kapatmayı engelle, gizle
         if (msg == WM_SYSCOMMAND && ((int)wParam & 0xFFF0) == SC_CLOSE)
@@ -138,10 +150,11 @@ public partial class MainWindow
         if (msg == WM_WINDOWPOSCHANGING && !_suppressPositionLock)
         {
             var pos = Marshal.PtrToStructure<WINDOWPOS>(lParam);
-            if ((pos.flags & 0x0002) == 0)   // SWP_NOMOVE not set → clamp to 0,0
+            if ((pos.flags & 0x0002) == 0)   // SWP_NOMOVE not set → monitörün sol üstüne sabitle
             {
-                pos.x = 0;
-                pos.y = 0;
+                var dpi = VisualTreeHelper.GetDpi(this);
+                pos.x = (int)Math.Round(ScreenArea.Left * dpi.DpiScaleX);
+                pos.y = (int)Math.Round(ScreenArea.Top  * dpi.DpiScaleY);
                 Marshal.StructureToPtr(pos, lParam, false);
             }
         }
@@ -162,6 +175,9 @@ public partial class MainWindow
     {
         bool shouldHide = NativeMethods.IsFullscreenAppRunning(_ownHwnd)
                        && _viewModel.Settings.HideOnFullscreen;
+
+        // Kullanıcı (veya çoklu monitör modu) bar'ı gizlediyse tam ekran mantığı geri açmasın
+        if (!IsVisible && !_isHiddenByFullscreen) return;
 
         if (shouldHide && !_isHiddenByFullscreen)
         {
@@ -193,7 +209,14 @@ public partial class MainWindow
         {
             if (_isHiddenByFullscreen) return;
             GetCursorPos(out var pt);
-            this.Opacity = pt.Y <= _viewModel.Settings.BarHeight + 2 ? 1 : 0;
+            // İmleç fiziksel piksel, bar ölçüleri DIP
+            var dpi  = VisualTreeHelper.GetDpi(this);
+            var x    = pt.X / dpi.DpiScaleX;
+            var y    = pt.Y / dpi.DpiScaleY;
+            var area = ScreenArea;
+            bool isOver = x >= area.Left && x < area.Right
+                       && y >= area.Top && y <= area.Top + _viewModel.Settings.BarHeight + 2;
+            this.Opacity = isOver || SettingsPopup.IsOpen ? 1 : 0;
         };
         _autoHideTimer.Start();
     }

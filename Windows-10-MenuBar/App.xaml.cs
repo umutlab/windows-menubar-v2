@@ -1,4 +1,5 @@
 ﻿using System.Threading;
+using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Services;
 
 namespace Windows_10_MenuBar;
@@ -14,12 +15,37 @@ public partial class App : System.Windows.Application
     /// </summary>
     public static CancellationTokenSource AppCts { get; } = new();
 
+    /// <summary>Kullanıcı gerçekten çıkmak istedi; pencereler kapanmayı engellemesin.</summary>
+    public static bool IsQuitting { get; private set; }
+
     private MainWindow? _primaryWindow;
+    private Mutex? _singleInstance;
+
+    public static void Quit()
+    {
+        IsQuitting = true;
+        Current.Shutdown();
+    }
+
+    protected override void OnSessionEnding(System.Windows.SessionEndingCancelEventArgs e)
+    {
+        IsQuitting = true;
+        base.OnSessionEnding(e);
+    }
 
     protected override void OnStartup(System.Windows.StartupEventArgs e)
     {
         base.OnStartup(e);
+        DispatcherUnhandledException += (_, args) => Log.Error("beklenmeyen hata", args.Exception);
         ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown;
+
+        // İkinci kopya ikinci bir AppBar alanı ayırmasın
+        _singleInstance = new Mutex(true, @"Local\Windows10MenuBar", out bool isFirst);
+        if (!isFirst)
+        {
+            Quit();
+            return;
+        }
 
         TrayIcon = new TrayIconService();
 
@@ -67,6 +93,8 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(System.Windows.ExitEventArgs e)
     {
+        // Kendi kaydetme olayı olmayan ayarlar (ör. hava durumu saydamlığı); ikinci kopya yazmasın
+        if (TrayIcon != null) SettingsService.Save();
         AppCts.Cancel();      // tüm loop'lara dur sinyali
         AppCts.Dispose();
         MonitorManager?.Dispose();
@@ -88,8 +116,8 @@ public partial class App : System.Windows.Application
                 MonitorManager.Initialize();
             }
             
-            // Primary window'u gizle
-            primaryWindow.Hide();
+            // Primary window'u gizle ve ayırdığı alanı bırak
+            primaryWindow.HideBar();
         }
         else
         {
@@ -101,7 +129,7 @@ public partial class App : System.Windows.Application
             }
             
             // Primary window'u göster
-            primaryWindow.Show();
+            primaryWindow.ShowBar();
         }
     }
 

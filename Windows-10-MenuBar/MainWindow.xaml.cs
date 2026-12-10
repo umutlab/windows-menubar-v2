@@ -17,16 +17,25 @@ public partial class MainWindow : Window
     internal IntPtr _ownHwnd;
     internal bool _suppressPositionLock;
     internal bool _isHiddenByFullscreen;
+    private bool _allowClose;
+    private readonly Rect? _screenArea;
 
-    public MainWindow()
+    /// <summary>Bar'ın ait olduğu monitör (DIP). Verilmezse birincil ekran.</summary>
+    internal Rect ScreenArea => _screenArea
+        ?? new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+
+    public MainWindow() : this(null) { }
+
+    internal MainWindow(Rect? screenArea)
     {
+        _screenArea = screenArea;
         InitializeComponent();
         _viewModel = new BarViewModel();
         DataContext = _viewModel;
 
-        this.Width = SystemParameters.PrimaryScreenWidth;
-        this.Top   = 0;
-        this.Left  = 0;
+        this.Width = ScreenArea.Width;
+        this.Top   = ScreenArea.Top;
+        this.Left  = ScreenArea.Left;
 
         ApplyBarVisuals();
 
@@ -117,6 +126,8 @@ public partial class MainWindow : Window
 
     public void ShowBar()
     {
+        _isHiddenByFullscreen = false;
+        this.Visibility = Visibility.Visible;
         this.Show();
         this.Topmost = true;
         AppBarInterop.RegisterBar(this, _viewModel.Settings.BarHeight);
@@ -124,18 +135,26 @@ public partial class MainWindow : Window
 
     public void HideBar()
     {
+        _isHiddenByFullscreen = false;
         _suppressPositionLock = true;
-        this.Top = -(this.ActualHeight + 10);
+        this.Top = ScreenArea.Top - (this.ActualHeight + 10);
         AppBarInterop.UnregisterBar(this);
         this.Hide();
         _suppressPositionLock = false;
+    }
+
+    /// <summary>MonitorManager için: pencereyi gizlemek yerine gerçekten kapatır.</summary>
+    internal void ForceClose()
+    {
+        _allowClose = true;
+        Close();
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         // Alt+F4 veya X butonu ile kapatma girişimlerini engelle
         // Sadece tray menu'den çıkış yapılabilsin
-        if (App.TrayIcon != null)
+        if (App.TrayIcon != null && !_allowClose && !App.IsQuitting)
         {
             e.Cancel = true;
             HideBar();

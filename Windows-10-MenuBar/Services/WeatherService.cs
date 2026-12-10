@@ -6,13 +6,15 @@ using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Models;
-using Wpf.Ui.Common;
+using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace Windows_10_MenuBar.Services;
 
 public class WeatherResult
 {
+    public bool Failed { get; init; }
     public string Condition { get; init; } = string.Empty;
     public string Tooltip   { get; init; } = string.Empty;
     public SymbolRegular Icon { get; init; } = SymbolRegular.WeatherSunny24;
@@ -20,7 +22,8 @@ public class WeatherResult
 
 public class WeatherService
 {
-    private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient _http = new()
+        { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 1024 * 1024 };
 
     private List<CityData> _cities = new();
     private string _province = string.Empty;
@@ -40,15 +43,14 @@ public class WeatherService
             _cities = JsonSerializer.Deserialize<List<CityData>>(json,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new();
         }
-        catch { }
+        catch (Exception ex) { Log.Error("cities.json", ex); }
     }
 
     public IEnumerable<string> GetDistrictsFor(string province)
     {
-        var city = _cities.FirstOrDefault(c =>
-            string.Equals(c.name, province, StringComparison.OrdinalIgnoreCase));
+        var city = _cities.FirstOrDefault(c => TurkishText.AreSame(c.name, province));
         return city?.counties?
-            .Select(c => CultureInfo.CurrentCulture.TextInfo.ToTitleCase(c))
+            .Select(TurkishText.ToTitle)
             ?? Enumerable.Empty<string>();
     }
 
@@ -90,9 +92,10 @@ public class WeatherService
 
             return await FetchOpenMeteoAsync(lat, lon, city);
         }
-        catch
+        catch (Exception ex)
         {
-            return new WeatherResult { Condition = "Hata", Tooltip = "Hava durumu alınamadı." };
+            Log.Error("hava durumu", ex);
+            return new WeatherResult { Failed = true, Condition = "Hata", Tooltip = "Hava durumu alınamadı." };
         }
     }
 
@@ -100,15 +103,18 @@ public class WeatherService
     {
         while (!ct.IsCancellationRequested)
         {
+            bool failed = false;
             try
             {
                 var result = await FetchAsync();
+                failed = result.Failed;
                 await onUpdate(result);
             }
             catch (OperationCanceledException) { break; }
             catch { }
 
-            try { await Task.Delay(TimeSpan.FromMinutes(30), ct); }
+            // Açılışta ağ hazır değilse 30 dakika "Hata" göstermesin
+            try { await Task.Delay(TimeSpan.FromMinutes(failed ? 1 : 30), ct); }
             catch (OperationCanceledException) { break; }
         }
     }
@@ -117,10 +123,13 @@ public class WeatherService
 
     private static async Task<(double lat, double lon, string city)> GetLocationFromIpAsync()
     {
-        var json = await _http.GetStringAsync("http://ip-api.com/json/");
+        // HTTPS: konum bilgisi ağda açık metin gitmesin / değiştirilemesin
+        var json = await _http.GetStringAsync("https://ipwho.is/?fields=success,latitude,longitude,city");
         var data = JsonSerializer.Deserialize<JsonElement>(json);
-        double lat = data.TryGetProperty("lat", out var lp) ? lp.GetDouble() : 0;
-        double lon = data.TryGetProperty("lon", out var np) ? np.GetDouble() : 0;
+        if (!data.GetProperty("success").GetBoolean())
+            throw new HttpRequestException("IP konumu alınamadı.");
+        double lat = data.GetProperty("latitude").GetDouble();
+        double lon = data.GetProperty("longitude").GetDouble();
         string city = data.TryGetProperty("city", out var cp) ? cp.GetString() ?? "Şehir" : "Şehir";
         return (lat, lon, city);
     }
@@ -151,18 +160,17 @@ public class WeatherService
             string city = string.IsNullOrWhiteSpace(_district) ? _province : _district;
             return (lat, lon, city);
         }
-        catch { return null; }
+        catch (Exception ex) { Log.Error("ilçe konumu", ex); return null; }
     }
 
     private (double lat, double lon, string city)? TryGetLocationFromCitiesJson()
     {
-        var known = _cities.FirstOrDefault(c =>
-            string.Equals(c.name, _province, StringComparison.OrdinalIgnoreCase));
+        var known = _cities.FirstOrDefault(c => TurkishText.AreSame(c.name, _province));
         if (known == null || string.IsNullOrEmpty(known.latitude)) return null;
 
         double lat = double.Parse(known.latitude, CultureInfo.InvariantCulture);
         double lon = double.Parse(known.longitude, CultureInfo.InvariantCulture);
-        string city = string.IsNullOrWhiteSpace(_district) ? _province : _district;
+        string city = _province; // koordinat ilin; ilçe adıyla gösterme
         return (lat, lon, city);
     }
 

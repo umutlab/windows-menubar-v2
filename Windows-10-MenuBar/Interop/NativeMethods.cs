@@ -163,6 +163,10 @@ public static class NativeMethods
             if (monitor == IntPtr.Zero)
                 return false;
 
+            // Başka monitördeki tam ekran uygulama bu bar'ı gizlemesin
+            if (monitor != MonitorFromWindow(barHwnd, MONITOR_DEFAULTTONEAREST))
+                return false;
+
             var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
             if (!GetMonitorInfo(monitor, ref mi))
                 return false;

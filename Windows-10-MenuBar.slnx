@@ -1,3 +1,6 @@
 <Solution>
+  <Folder Name="/tests/">
+    <Project Path="tests/MenuBar.Tests/MenuBar.Tests.csproj" />
+  </Folder>
   <Project Path="Windows-10-MenuBar/Windows-10-MenuBar.csproj" />
 </Solution>

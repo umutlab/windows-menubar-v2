@@ -11,7 +11,7 @@ using Windows_10_MenuBar.Services;
 using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Interop;
 using Windows_10_MenuBar.Models;
-using Wpf.Ui.Common;
+using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace Windows_10_MenuBar.ViewModels;
 
@@ -25,6 +25,11 @@ public partial class BarViewModel : ObservableObject, IDisposable
     private readonly NotificationService _notifications = new();
     private readonly LyricsService       _lyrics       = new();
     private readonly DynamicThemeService _dynamicTheme = new();
+    // Her bar penceresi kendi döngülerini kapatabilsin (çoklu monitör)
+    private readonly System.Threading.CancellationTokenSource _cts =
+        System.Threading.CancellationTokenSource.CreateLinkedTokenSource(App.AppCts.Token);
+    private string? _lyricsKey;
+    private string? _loadingKey; // uçuştaki istek
 
     // Public accessor for MainWindow
     public DynamicThemeService DynamicTheme => _dynamicTheme;
@@ -108,11 +113,11 @@ public partial class BarViewModel : ObservableObject, IDisposable
 
         ResetCalendarToToday();
         LoadCities();
-
         Settings.PropertyChanged += OnSettingsPropertyChanged;
+        UpdateDistricts(); // kayıtlı konumu hava döngüsü başlamadan uygula
 
         // Start background loops — App.AppCts iptal edilince hepsi durur
-        var ct = App.AppCts.Token;
+        var ct = _cts.Token;
 
         _ = _hardware.InitBluetoothAsync(BluetoothDevices, ct).ContinueWith(_ =>
             System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
@@ -276,7 +281,7 @@ public partial class BarViewModel : ObservableObject, IDisposable
     {
         _weather.LoadCities();
         var provinces = _weather.Cities
-            .Select(c => CultureInfo.CurrentCulture.TextInfo.ToTitleCase(c.name));
+            .Select(c => TurkishText.ToTitle(c.name));
         System.Windows.Application.Current.Dispatcher.Invoke(() =>
         {
             Provinces.Clear();
@@ -286,14 +291,33 @@ public partial class BarViewModel : ObservableObject, IDisposable
 
     private void UpdateDistricts()
     {
-        if (string.IsNullOrWhiteSpace(Settings.WeatherProvince)) return;
+        if (string.IsNullOrWhiteSpace(Settings.WeatherProvince))
+        {
+            _weather.SetLocation(string.Empty, string.Empty);
+            return;
+        }
+        if (_weather.Cities.Count == 0) // cities.json yüklenemediyse kayıtlı seçimi silme
+        {
+            _weather.SetLocation(Settings.WeatherProvince, Settings.WeatherDistrict);
+            return;
+        }
+
+        // Eski sürümlerin farklı büyük/küçük harfle kaydettiği adı listedekine eşle
+        var province = Provinces.FirstOrDefault(p => TurkishText.AreSame(p, Settings.WeatherProvince));
+        if (province != null && province != Settings.WeatherProvince)
+        {
+            Settings.WeatherProvince = province; // bu atama UpdateDistricts'i yeniden çağırır
+            return;
+        }
+
         System.Windows.Application.Current.Dispatcher.Invoke(() =>
         {
+            var saved = Settings.WeatherDistrict;
             Districts.Clear();
             foreach (var d in _weather.GetDistrictsFor(Settings.WeatherProvince))
                 Districts.Add(d);
-            if (!Districts.Contains(Settings.WeatherDistrict))
-                Settings.WeatherDistrict = string.Empty;
+            Settings.WeatherDistrict =
+                Districts.FirstOrDefault(d => TurkishText.AreSame(d, saved)) ?? string.Empty;
         });
         _weather.SetLocation(Settings.WeatherProvince, Settings.WeatherDistrict);
     }
@@ -325,15 +349,26 @@ public partial class BarViewModel : ObservableObject, IDisposable
         if (!CurrentMedia.HasMedia || string.IsNullOrWhiteSpace(CurrentMedia.Artist) || 
             string.IsNullOrWhiteSpace(CurrentMedia.Title))
         {
+            _lyricsKey = _loadingKey = null; // önceki şarkının sözü yeni parçaya düşmesin
+            IsLoadingLyrics = false;
             CurrentLyrics = null;
             return;
         }
 
-        IsLoadingLyrics = true;
-        
+        var artist = CurrentMedia.Artist;
+        var title  = CurrentMedia.Title;
+        var key    = $"{artist}|{title}";
+        // Medya her saniye güncellenir; aynı şarkı için tekrar yükleme
+        if (key == _loadingKey || (key == _lyricsKey && CurrentLyrics?.IsAvailable == true)) return;
+        if (key != _lyricsKey) CurrentLyrics = null;
+        _lyricsKey = _loadingKey = key;
+
+        IsLoadingLyrics = CurrentLyrics == null;
+
         try
         {
-            var lyrics = await _lyrics.GetLyricsAsync(CurrentMedia.Artist, CurrentMedia.Title);
+            var lyrics = await _lyrics.GetLyricsAsync(artist, title);
+            if (key != _lyricsKey) return; // şarkı bu arada değişti
             CurrentLyrics = lyrics;
         }
         catch (Exception ex)
@@ -349,7 +384,8 @@ public partial class BarViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            IsLoadingLyrics = false;
+            if (_loadingKey == key) _loadingKey = null;
+            if (key == _lyricsKey) IsLoadingLyrics = false;
         }
     }
 
@@ -357,6 +393,7 @@ public partial class BarViewModel : ObservableObject, IDisposable
     private void ClearLyricsCache()
     {
         _lyrics.ClearCache();
+        _lyricsKey = _loadingKey = null;
         CurrentLyrics = null;
     }
 
@@ -401,7 +438,7 @@ public partial class BarViewModel : ObservableObject, IDisposable
     private void OpenTaskView()
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            { FileName = "explorer.exe", Arguments = "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}", UseShellExecute = true }); }
+            { FileName = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), Arguments = "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}", UseShellExecute = true }); }
         catch { }
     }
 
@@ -411,16 +448,15 @@ public partial class BarViewModel : ObservableObject, IDisposable
     private void TakeScreenshot()
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            { FileName = "snippingtool", Arguments = "/clip", UseShellExecute = true }); }
+            { FileName = "ms-screenclip:", UseShellExecute = true }); }
         catch { }
     }
 
     // ── Multi-Monitor commands ────────────────────────────────────────────────
 
     [RelayCommand]
-    private void ToggleMultiMonitor()
+    private void ApplyMultiMonitor()
     {
-        Settings.EnableMultiMonitor = !Settings.EnableMultiMonitor;
         SaveSettings();
         
         // App.xaml.cs'deki static metodu çağır
@@ -459,7 +495,7 @@ public partial class BarViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ApplyTheme(string name)
     {
-        if (name == "Auto") { Settings.Theme = "Auto"; _ = DetectWallpaperColorAsync(); return; }
+        if (name == "Auto") { Settings.Theme = "Auto"; SaveSettings(); _ = DetectWallpaperColorAsync(); return; }
 
         // Gradient animasyonlu temalar
         if (GradientThemeService.IsGradientTheme(name))
@@ -478,7 +514,8 @@ public partial class BarViewModel : ObservableObject, IDisposable
         }
 
         // Düz renk temalar
-        if (name == "Custom" && !string.IsNullOrWhiteSpace(Settings.CustomHexColor))
+        if (name == "Custom" && !SettingsSanitizer.IsColor(Settings.CustomHexColor)) return;
+        if (name == "Custom")
         {
             Settings.Theme  = "Custom";
             BarBackground   = Settings.CustomHexColor;
@@ -508,14 +545,18 @@ public partial class BarViewModel : ObservableObject, IDisposable
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(
-                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", writable: true);
-            if (enable) key?.SetValue("Windows10MenuBar", $"\"{System.Diagnostics.Process.GetCurrentProcess().MainModule!.FileName}\"");
-            else        key?.DeleteValue("Windows10MenuBar", throwOnMissingValue: false);
+            using var key = Registry.CurrentUser.CreateSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run");
+            if (enable) key.SetValue("Windows10MenuBar", $"\"{System.Diagnostics.Process.GetCurrentProcess().MainModule!.FileName}\"");
+            else        key.DeleteValue("Windows10MenuBar", throwOnMissingValue: false);
             Settings.StartWithWindows = enable;
             SaveSettings();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Log.Error("Windows ile başlat", ex);
+            SyncStartWithWindows(); // switch gerçek durumu göstersin
+        }
     }
 
     // ── Scheduled theme ───────────────────────────────────────────────────────
@@ -608,9 +649,13 @@ public partial class BarViewModel : ObservableObject, IDisposable
         // Timer'ları durdur
         _clockTimer?.Stop();
         _lyricsTimer?.Stop();
-        
-        // Servisleri dispose et
+
+        // Arka plan döngülerini durdur ve servisleri dispose et
+        _cts.Cancel();
+        _cts.Dispose();
         _dynamicTheme?.Dispose();
+        _hardware.Dispose();
+        _media.Dispose();
         
         // Event subscription'ları temizle
         if (_media != null)
@@ -712,7 +757,16 @@ public partial class BarViewModel : ObservableObject, IDisposable
     private void OnSettingsPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(BarSettings.Use24HourClock)) UpdateTime();
-        else if (e.PropertyName == nameof(BarSettings.WeatherProvince)) UpdateDistricts();
+        else if (e.PropertyName == nameof(BarSettings.WeatherProvince))
+        {
+            UpdateDistricts();
+            SettingsService.Save();
+        }
+        else if (e.PropertyName == nameof(BarSettings.WeatherDistrict))
+        {
+            _weather.SetLocation(Settings.WeatherProvince, Settings.WeatherDistrict ?? string.Empty);
+            SettingsService.Save();
+        }
         else if (e.PropertyName == nameof(BarSettings.EnableDynamicTheme))
         {
             if (Settings.EnableDynamicTheme)

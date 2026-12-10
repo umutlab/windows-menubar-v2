@@ -11,8 +11,9 @@ using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Enumeration;
+using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Models;
-using Wpf.Ui.Common;
+using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace Windows_10_MenuBar.Services;
 
@@ -59,6 +60,7 @@ public class HardwareService : IDisposable
     // ── Audio — event-driven via NAudio callback ─────────────────────────────
 
     private MMDeviceEnumerator?         _mmEnum;
+    private MMDeviceNotificationClient? _deviceEvents;
     private MMDevice?                   _mmDevice;
     private AudioEndpointVolumeCallback? _volCallback;
     private Func<AudioSnapshot, Task>?  _audioHandler;
@@ -72,15 +74,46 @@ public class HardwareService : IDisposable
         _audioHandler = onUpdate;
         try
         {
-            _mmEnum    = new MMDeviceEnumerator();
-            _mmDevice  = _mmEnum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            _mmEnum      = new MMDeviceEnumerator();
             _volCallback = new AudioEndpointVolumeCallback(OnVolumeChanged);
-            _mmDevice.AudioEndpointVolume.OnVolumeNotification += _volCallback.OnNotify;
+
+            // Kulaklık takılınca / varsayılan çıkış değişince yeni cihazı izle (UI thread'inde gelir)
+            _deviceEvents = _mmEnum.CreateNotificationClient();
+            _deviceEvents.DefaultDeviceChanged += (_, e) =>
+            {
+                if (e.Flow == DataFlow.Render && e.Role == Role.Multimedia) BindDefaultDevice();
+            };
+
+            BindDefaultDevice();
+        }
+        catch (Exception ex) { Log.Error("ses", ex); }
+    }
+
+    private void BindDefaultDevice()
+    {
+        try
+        {
+            ReleaseDevice();
+            _mmDevice = _mmEnum!.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            _mmDevice.AudioEndpointVolume.OnVolumeNotification += _volCallback!.OnNotify;
 
             // İlk değeri hemen oku
             PushCurrentVolume();
         }
-        catch { }
+        catch (Exception ex) { Log.Error("ses cihazı", ex); } // çıkış cihazı kalmamış olabilir
+    }
+
+    private void ReleaseDevice()
+    {
+        if (_mmDevice == null) return;
+        try
+        {
+            if (_volCallback != null)
+                _mmDevice.AudioEndpointVolume.OnVolumeNotification -= _volCallback.OnNotify;
+            _mmDevice.Dispose();
+        }
+        catch (Exception ex) { Log.Error("ses cihazını bırakma", ex); } // çıkarılan cihaz hata verebilir
+        _mmDevice = null;
     }
 
     private void OnVolumeChanged(AudioVolumeNotificationData data)
@@ -193,14 +226,9 @@ public class HardwareService : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            if (_mmDevice != null && _volCallback != null)
-                _mmDevice.AudioEndpointVolume.OnVolumeNotification -= _volCallback.OnNotify;
-            _mmDevice?.Dispose();
-            _mmEnum?.Dispose();
-        }
-        catch { }
+        _deviceEvents?.Dispose();
+        ReleaseDevice();
+        _mmEnum?.Dispose();
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
@@ -245,16 +273,24 @@ public class HardwareService : IDisposable
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(
-                $@"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{capability}\NonPackaged");
-            if (key == null) return false;
-            foreach (var sub in key.GetSubKeyNames())
-            {
-                using var sk = key.OpenSubKey(sub);
-                if (sk?.GetValue("LastUsedTimeStop") is long t && t == 0) return true;
-            }
+            // Mağaza uygulamaları doğrudan bu anahtarın, klasik uygulamalar NonPackaged'in altında
+            using var store = Registry.CurrentUser.OpenSubKey(
+                $@"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{capability}");
+            if (store == null) return false;
+            using var desktop = store.OpenSubKey("NonPackaged");
+            return AnyInUse(store) || (desktop != null && AnyInUse(desktop));
         }
         catch { }
+        return false;
+    }
+
+    private static bool AnyInUse(RegistryKey key)
+    {
+        foreach (var sub in key.GetSubKeyNames())
+        {
+            using var sk = key.OpenSubKey(sub);
+            if (sk?.GetValue("LastUsedTimeStop") is long t && t == 0) return true;
+        }
         return false;
     }
 
@@ -263,12 +299,8 @@ public class HardwareService : IDisposable
         name = string.Empty;
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if ((ni.NetworkInterfaceType == NetworkInterfaceType.Ppp ||
-                 ni.Description.Contains("VPN",       StringComparison.OrdinalIgnoreCase) ||
-                 ni.Description.Contains("TAP",       StringComparison.OrdinalIgnoreCase) ||
-                 ni.Description.Contains("TUN",       StringComparison.OrdinalIgnoreCase) ||
-                 ni.Description.Contains("WireGuard", StringComparison.OrdinalIgnoreCase)) &&
-                ni.OperationalStatus == OperationalStatus.Up)
+            if (ni.OperationalStatus == OperationalStatus.Up &&
+                VpnDetector.IsVpn(ni.Description, ni.NetworkInterfaceType))
             {
                 name = ni.Name;
                 return true;

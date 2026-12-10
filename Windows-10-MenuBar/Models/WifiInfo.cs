@@ -1,5 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using Wpf.Ui.Common;
+using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace Windows_10_MenuBar.Models;
 

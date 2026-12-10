@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Windows_10_MenuBar.Interop;
 using Windows_10_MenuBar.UI;
@@ -121,7 +122,9 @@ public sealed class TrayIconService : IDisposable
             if (System.Windows.Application.Current.MainWindow is MainWindow mw)
             {
                 if (!_barVisible) { _barVisible = true; VisibilityToggled?.Invoke(this, true); }
-                mw.OpenSettingsFromTray();
+                // Çoklu monitörde asıl pencere gizlidir; birincil monitördeki bar'ı kullan
+                var bar = App.MonitorManager?.GetInstances().FirstOrDefault(i => i.Profile.IsPrimary)?.Window;
+                (bar ?? mw).OpenSettingsFromTray();
             }
         };
         menu.Items.Add(settingsItem);
@@ -134,7 +137,7 @@ public sealed class TrayIconService : IDisposable
             ForeColor = Color.FromArgb(255, 80, 80),
             Font      = new Font("Segoe UI Variable Text", 9.5f, FontStyle.Regular),
         };
-        exitItem.Click += (_, _) => System.Windows.Application.Current.Shutdown();
+        exitItem.Click += (_, _) => App.Quit();
         menu.Items.Add(exitItem);
 
         return menu;

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Models;
 
 namespace Windows_10_MenuBar.Services;
@@ -17,6 +18,7 @@ public class MonitorManager : IDisposable
     private readonly List<MonitorBarInstance> _instances = new();
     private readonly BarSettings _settings;
     private bool _isInitialized = false;
+    private bool _disposed;
 
     public MonitorManager(BarSettings settings)
     {
@@ -42,7 +44,8 @@ public class MonitorManager : IDisposable
             CreateBarForMonitor(profile);
         }
 
-        // Monitör değişikliklerini dinle
+        // Monitör değişikliklerini dinle (yeniden başlatmada çift abone olma)
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
 
@@ -145,55 +148,34 @@ public class MonitorManager : IDisposable
                 if (saved != null) profiles = saved;
             }
         }
-        catch { }
+        catch (JsonException ex) { Log.Error("monitor profilleri", ex); }
 
-        // Yeni monitörler için profil oluştur
-        foreach (var monitor in monitors)
+        profiles = MonitorProfiles.Merge(profiles, monitors.Select(m => new MonitorProfile
         {
-            var existing = profiles.FirstOrDefault(p => 
-                p.DeviceName == monitor.DeviceName || 
-                p.MonitorIndex == monitor.Index);
+            DeviceName = m.DeviceName,
+            MonitorIndex = m.Index,
+            IsEnabled = true,
+            ScreenLeft = m.Bounds.Left,
+            ScreenTop = m.Bounds.Top,
+            ScreenWidth = m.Bounds.Width,
+            ScreenHeight = m.Bounds.Height,
+            IsPrimary = m.IsPrimary
+        }));
 
-            if (existing == null)
-            {
-                profiles.Add(new MonitorProfile
-                {
-                    DeviceName = monitor.DeviceName,
-                    MonitorIndex = monitor.Index,
-                    IsEnabled = true,
-                    ScreenLeft = monitor.Bounds.Left,
-                    ScreenTop = monitor.Bounds.Top,
-                    ScreenWidth = monitor.Bounds.Width,
-                    ScreenHeight = monitor.Bounds.Height,
-                    IsPrimary = monitor.IsPrimary
-                });
-            }
-            else
-            {
-                // Pozisyon bilgilerini güncelle (monitör değişmiş olabilir)
-                existing.ScreenLeft = monitor.Bounds.Left;
-                existing.ScreenTop = monitor.Bounds.Top;
-                existing.ScreenWidth = monitor.Bounds.Width;
-                existing.ScreenHeight = monitor.Bounds.Height;
-                existing.IsPrimary = monitor.IsPrimary;
-            }
-        }
-
-        // Artık olmayan monitörleri kaldır
-        profiles.RemoveAll(p => !monitors.Any(m => m.DeviceName == p.DeviceName));
-
-        SaveProfiles();
+        // _instances henüz boş: kayıtlı özel ayarları silmemek için listeyi doğrudan yaz
+        _settings.MonitorProfilesJson = JsonSerializer.Serialize(profiles);
+        SettingsService.Save();
         return profiles;
     }
 
     private void CreateBarForMonitor(MonitorProfile profile)
     {
-        var window = new MainWindow();
-        
-        // Pencereyi monitöre konumlandır
-        window.Left = profile.ScreenLeft;
-        window.Top = profile.ScreenTop;
-        window.Width = profile.ScreenWidth;
+        // Screen.Bounds fiziksel piksel, WPF DIP kullanır
+        var primary = Screen.PrimaryScreen;
+        var scale = primary == null ? 1.0 : primary.Bounds.Width / SystemParameters.PrimaryScreenWidth;
+        var window = new MainWindow(new Rect(
+            profile.ScreenLeft / scale, profile.ScreenTop / scale,
+            profile.ScreenWidth / scale, profile.ScreenHeight / scale));
 
         // Özel ayarları uygula (sync kapalıysa)
         if (!_settings.SyncMonitors)
@@ -252,25 +234,33 @@ public class MonitorManager : IDisposable
 
     private void Reinitialize()
     {
+        if (_disposed) return; // kuyrukta beklerken çoklu monitör kapatılmış olabilir
+
+        // Kullanıcının gizlediği bar'lar ekran değişince geri gelmesin
+        bool wasHidden = _instances.Count > 0 && _instances.All(i => !i.Window.IsVisible && !i.Window._isHiddenByFullscreen);
+
         // Mevcut instance'ları kapat
         foreach (var instance in _instances)
         {
-            instance.Window.Close();
+            instance.Window.ForceClose();
         }
         _instances.Clear();
 
         // Yeniden başlat
         _isInitialized = false;
         Initialize();
+        if (wasHidden)
+            foreach (var instance in _instances) instance.Window.HideBar();
     }
 
     public void Dispose()
     {
+        _disposed = true;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         
         foreach (var instance in _instances)
         {
-            try { instance.Window.Close(); }
+            try { instance.Window.ForceClose(); }
             catch { }
         }
         _instances.Clear();

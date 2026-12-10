@@ -89,7 +89,7 @@ public partial class MainWindow
     internal void OpenSettings_Click(object sender, RoutedEventArgs e)
     {
         SettingsPopup.PlacementTarget  = this;
-        SettingsPopup.HorizontalOffset = SystemParameters.PrimaryScreenWidth - 380;
+        SettingsPopup.HorizontalOffset = ScreenArea.Width - 380;
         SettingsPopup.VerticalOffset   = this.Height;
         SettingsPopup.IsOpen           = true;
     }
@@ -103,6 +103,7 @@ public partial class MainWindow
     {
         if (_viewModel == null) return;
         _viewModel.BarOpacity = e.NewValue;
+        _viewModel.Settings.BarOpacity = e.NewValue; // yoksa kaydedilmiyor
         try { BarGradientBrush.Opacity = e.NewValue; } catch { }
         SettingsService.Save();
     }
@@ -142,7 +143,7 @@ public partial class MainWindow
         => _viewModel.ApplyStartWithWindowsCommand.Execute(_viewModel.Settings.StartWithWindows);
 
     private void BtnClose_Click(object sender, RoutedEventArgs e)
-        => System.Windows.Application.Current.Shutdown();
+        => App.Quit();
 
     // ── Popups ────────────────────────────────────────────────────────────────
 
@@ -152,7 +153,7 @@ public partial class MainWindow
         foreach (var n in _viewModel.AvailableNetworks)
         {
             n.IsPasswordPromptVisible = false;
-            if (n.StatusText == "Şifre Gerekli") n.StatusText = string.Empty;
+            if (n.StatusText is "Şifre Gerekli" or NetworkService.OpenWarning) n.StatusText = string.Empty;
         }
     }
 
@@ -184,7 +185,8 @@ public partial class MainWindow
     private void MultiMonitor_Changed(object sender, RoutedEventArgs e)
     {
         SettingsService.Save();
-        _viewModel?.ToggleMultiMonitorCommand.Execute(null);
+        // Switch ayarı zaten değiştirdi; yalnızca bar'ları buna göre kur
+        _viewModel?.ApplyMultiMonitorCommand.Execute(null);
     }
 
     private void SyncMonitors_Changed(object sender, RoutedEventArgs e)

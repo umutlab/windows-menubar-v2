@@ -1,5 +1,5 @@
 using System.Windows.Media;
-using Wpf.Ui.Common;
+using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace Windows_10_MenuBar.Models;
 
@@ -20,9 +20,9 @@ public class MediaInfo
     public bool HasMedia => !string.IsNullOrEmpty(Title);
 
     /// <summary>Oynatma durumuna göre Play/Pause ikonu.</summary>
-    public Wpf.Ui.Common.SymbolRegular PlayPauseIcon =>
-        IsPlaying ? Wpf.Ui.Common.SymbolRegular.Pause24
-                  : Wpf.Ui.Common.SymbolRegular.Play24;
+    public Wpf.Ui.Controls.SymbolRegular PlayPauseIcon =>
+        IsPlaying ? Wpf.Ui.Controls.SymbolRegular.Pause24
+                  : Wpf.Ui.Controls.SymbolRegular.Play24;
 
     /// <summary>SMTC'den alınan kapak fotoğrafı. Spotify, YouTube, tarayıcı vs. destekler.</summary>
     public ImageSource? Thumbnail { get; set; }

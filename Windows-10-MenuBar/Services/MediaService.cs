@@ -5,18 +5,22 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Windows.Media.Control;
+using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Models;
 
 namespace Windows_10_MenuBar.Services;
 
-public class MediaService
+public class MediaService : IDisposable
 {
+    private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
     private DispatcherTimer? _positionTimer;
-    private DateTime _lastPlayStartTime = DateTime.Now;
-    private TimeSpan _lastPosition = TimeSpan.Zero;
-    private TimeSpan _lastReportedPosition = TimeSpan.Zero; // Seek detection için
-    private string _lastTrackId = "";
+    private Dispatcher? _ui;
+    private string _title = "";
+    private string _artist = "";
+    private ImageSource? _thumbnail;
+    private int _readVersion;
+    private bool _disposed;
 
     public event Action<MediaInfo>? MediaChanged;
 
@@ -24,15 +28,32 @@ public class MediaService
 
     public async Task InitAsync()
     {
+        // SMTC olayları arka plan thread'inden gelir; tüm durum UI thread'inde tutulur
+        _ui = Dispatcher.CurrentDispatcher;
+        _positionTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _positionTimer.Tick += (_, _) => Publish();
+
         try
         {
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            if (manager == null) return;
+            _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            if (_manager == null || _disposed) return;
 
-            manager.CurrentSessionChanged += (s, _) => SetSession(s.GetCurrentSession());
-            SetSession(manager.GetCurrentSession());
+            _manager.CurrentSessionChanged += OnSessionChanged;
+            SetSession(_manager.GetCurrentSession());
         }
         catch { }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _positionTimer?.Stop();
+        if (_manager != null) _manager.CurrentSessionChanged -= OnSessionChanged;
+        Detach();
+        _session = null;
     }
 
     // ── Commands ─────────────────────────────────────────────────────────────
@@ -43,97 +64,53 @@ public class MediaService
 
     // ── Session management ────────────────────────────────────────────────────
 
+    private void OnSessionChanged(
+        GlobalSystemMediaTransportControlsSessionManager manager, CurrentSessionChangedEventArgs _)
+        => _ui?.InvokeAsync(() => SetSession(manager.GetCurrentSession()));
+
+    private void Detach()
+    {
+        if (_session == null) return;
+        try
+        {
+            _session.MediaPropertiesChanged    -= OnPropertiesChanged;
+            _session.PlaybackInfoChanged       -= OnPlaybackChanged;
+            _session.TimelinePropertiesChanged -= OnTimelineChanged;
+        }
+        catch { }
+    }
+
     private void SetSession(GlobalSystemMediaTransportControlsSession? session)
     {
-        if (_session != null)
-        {
-            try
-            {
-                _session.MediaPropertiesChanged -= OnPropertiesChanged;
-                _session.PlaybackInfoChanged    -= OnPlaybackChanged;
-                _session.TimelinePropertiesChanged -= OnTimelineChanged;
-            }
-            catch { }
-        }
-
+        if (_disposed) return;
+        Detach();
         _session = session;
+        _title = _artist = "";
+        _thumbnail = null;
 
         if (session == null)
         {
             // Oturum tamamen kapandıysa paneli temizle
-            StopPositionTimer();
+            _positionTimer?.Stop();
             MediaChanged?.Invoke(new MediaInfo());
             return;
         }
 
-        session.MediaPropertiesChanged += OnPropertiesChanged;
-        session.PlaybackInfoChanged    += OnPlaybackChanged;
+        session.MediaPropertiesChanged    += OnPropertiesChanged;
+        session.PlaybackInfoChanged       += OnPlaybackChanged;
         session.TimelinePropertiesChanged += OnTimelineChanged;
-        _ = ReadMediaAsync(session);
-        
-        // Position tracking timer başlat (seek detection için)
-        StartPositionTimer();
+        _ = ReadPropertiesAsync(session);
+        _positionTimer?.Start();
     }
 
-    private async void OnTimelineChanged(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs? _)
-    {
-        // Timeline değişti = seek/forward yapıldı, position'ı resetle
-        System.Diagnostics.Debug.WriteLine("TIMELINE CHANGED - Seek detected, resetting position");
-        
-        // Position tracking'i sıfırla - kullanıcı seek yaptı
-        _lastPosition = TimeSpan.Zero;
-        _lastReportedPosition = TimeSpan.Zero;
-        _lastPlayStartTime = DateTime.Now;
-        
-        await ReadMediaAsync(s);
-    }
+    private void OnPropertiesChanged(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs _)
+        => _ui?.InvokeAsync(() => ReadPropertiesAsync(s));
 
-    private void StartPositionTimer()
-    {
-        if (_positionTimer == null)
-        {
-            _positionTimer = new DispatcherTimer(DispatcherPriority.Background)
-            {
-                Interval = TimeSpan.FromSeconds(1) // Her saniye position güncelle
-            };
-            _positionTimer.Tick += async (s, e) => 
-            {
-                if (_session != null)
-                    await ReadMediaAsync(_session);
-            };
-        }
-        
-        if (!_positionTimer.IsEnabled)
-            _positionTimer.Start();
-    }
+    private void OnPlaybackChanged(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs _)
+        => _ui?.InvokeAsync(Publish);
 
-    private void StopPositionTimer()
-    {
-        _positionTimer?.Stop();
-    }
-
-    private async void OnPropertiesChanged(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs? _)
-        => await ReadMediaAsync(s);
-
-    private async void OnPlaybackChanged(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs? _)
-    {
-        // Playback durumu değişti - pause/resume için position güncelle
-        var play = s.GetPlaybackInfo();
-        if (play.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
-        {
-            // Resume - şu anki position'dan devam et
-            _lastPlayStartTime = DateTime.Now;
-            System.Diagnostics.Debug.WriteLine("RESUMED");
-        }
-        else if (play.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused)
-        {
-            // Pause - mevcut position'ı kaydet
-            _lastPosition = _lastPosition + (DateTime.Now - _lastPlayStartTime);
-            System.Diagnostics.Debug.WriteLine($"PAUSED at {_lastPosition:mm\\:ss}");
-        }
-        
-        await ReadMediaAsync(s);
-    }
+    private void OnTimelineChanged(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs _)
+        => _ui?.InvokeAsync(Publish);
 
     // ── YouTube title parsing ────────────────────────────────────────────────
 
@@ -212,94 +189,55 @@ public class MediaService
 
     // ── Read ─────────────────────────────────────────────────────────────────
 
-    private async Task ReadMediaAsync(GlobalSystemMediaTransportControlsSession session)
+    private async Task ReadPropertiesAsync(GlobalSystemMediaTransportControlsSession session)
     {
-        System.Diagnostics.Debug.WriteLine("ReadMediaAsync called");
+        int version = ++_readVersion;
         try
         {
             var props = await session.TryGetMediaPropertiesAsync();
-            var play  = session.GetPlaybackInfo();
-            
-            System.Diagnostics.Debug.WriteLine($"SMTC Props: Title='{props.Title}', Artist='{props.Artist}', Status={play.PlaybackStatus}");
-
-            bool isPlaying = play.PlaybackStatus ==
-                             GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-
-            // Duraksatılmış (Paused) veya oynatılıyor — her ikisinde de başlık var
-            bool hasTitle = !string.IsNullOrEmpty(props.Title);
-
             ImageSource? thumbnail = null;
-            if (hasTitle && props.Thumbnail != null)
+            if (!string.IsNullOrEmpty(props.Title) && props.Thumbnail != null)
                 thumbnail = await LoadThumbnailAsync(props.Thumbnail);
 
-            // Track ID oluştur (şarkı değişikliği tespiti için)
-            string trackId = $"{props.Artist}|{props.Title}";
-            
-            // YouTube video başlıklarını parse et (Artist boşsa ve Title formatted ise)
-            string artist = props.Artist;
-            string title = props.Title;
-            
-            if (string.IsNullOrWhiteSpace(artist) && !string.IsNullOrWhiteSpace(title))
-            {
-                // YouTube format: "Artist - Song Name" veya "Artist | Song Name"
-                var parsed = ParseYouTubeTitle(title);
-                if (parsed.HasValue)
-                {
-                    artist = parsed.Value.Artist;
-                    title = parsed.Value.Title;
-                    System.Diagnostics.Debug.WriteLine($"YouTube parsed: {artist} - {title}");
-                }
-            }
-            
-            // Şarkı değişti mi kontrol et
-            if (trackId != _lastTrackId)
-            {
-                _lastTrackId = trackId;
-                _lastPosition = TimeSpan.Zero;
-                _lastPlayStartTime = DateTime.Now;
-                System.Diagnostics.Debug.WriteLine($"NEW TRACK: {props.Title}");
-            }
-            
-            // Position hesapla - oynatılıyorsa elapsed time ekle
-            TimeSpan position = _lastPosition;
-            if (isPlaying)
-            {
-                position = _lastPosition + (DateTime.Now - _lastPlayStartTime);
-            }
-            
-            // Seek detection: hesaplanan pozisyon ile son bildirilen arasında 3+ saniye fark varsa seek oldu
-            // Bu case'de position'ı sıfırla (Timeline event gelmese bile)
-            if (_lastReportedPosition != TimeSpan.Zero && isPlaying)
-            {
-                var diff = Math.Abs((position - _lastReportedPosition).TotalSeconds);
-                if (diff > 3.0)
-                {
-                    // Büyük sıçrama tespit edildi - seek olmuş olabilir
-                    // Timeline event gelmediği için manuel resetle
-                    System.Diagnostics.Debug.WriteLine($"SEEK DETECTED: Jump from {_lastReportedPosition:mm\\:ss} to {position:mm\\:ss}");
-                    
-                    // Position'ı mevcut hesaplanan değere resetle
-                    _lastPosition = position;
-                    _lastPlayStartTime = DateTime.Now;
-                }
-            }
-            
-            _lastReportedPosition = position;
-            
-            // Duration - SMTC'den alınamıyor, sıfır bırak
-            TimeSpan duration = TimeSpan.Zero;
+            // bu arada oturum değiştiyse veya daha yeni bir okuma başladıysa sonucu at
+            if (_disposed || session != _session || version != _readVersion) return;
+
+            var artist = props.Artist;
+            var title  = props.Title;
+
+            // YouTube: Artist boş, başlık "Sanatçı - Şarkı" biçiminde
+            if (string.IsNullOrWhiteSpace(artist) && ParseYouTubeTitle(title) is { } parsed)
+                (artist, title) = parsed;
+
+            _artist    = artist;
+            _title     = title;
+            _thumbnail = thumbnail;
+            Publish();
+        }
+        catch { }
+    }
+
+    private void Publish()
+    {
+        if (_session == null) return;
+        try
+        {
+            bool isPlaying = _session.GetPlaybackInfo().PlaybackStatus ==
+                             GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            var timeline = _session.GetTimelineProperties();
+            var duration = timeline.EndTime - timeline.StartTime;
 
             MediaChanged?.Invoke(new MediaInfo
             {
-                Title     = title,
-                Artist    = artist,
+                Title     = _title,
+                Artist    = _artist,
                 IsPlaying = isPlaying,
-                Thumbnail = thumbnail,
-                Position  = position,
+                Thumbnail = _thumbnail,
+                Position  = PlaybackClock.Estimate(
+                    timeline.Position - timeline.StartTime, timeline.LastUpdatedTime,
+                    isPlaying, duration, DateTimeOffset.Now),
                 Duration  = duration,
             });
-            
-            System.Diagnostics.Debug.WriteLine($"MediaChanged fired: Title='{title}', Artist='{artist}', HasMedia={!string.IsNullOrEmpty(title)}");
         }
         catch { }
     }

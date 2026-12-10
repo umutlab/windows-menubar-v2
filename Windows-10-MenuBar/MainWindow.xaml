@@ -850,7 +850,7 @@
                         </Setter.Value>
                     </Setter>
                 </Style>
-                <Style TargetType="ui:SymbolIcon" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
+                <Style TargetType="ui:SymbolIcon">
                     <Setter Property="Foreground" Value="White"/>
                     <Setter Property="Effect">
                         <Setter.Value>

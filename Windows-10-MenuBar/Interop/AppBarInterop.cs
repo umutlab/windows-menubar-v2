@@ -44,8 +44,12 @@ public static class AppBarInterop
     // Track registered HWNDs to prevent duplicate ABM_NEW
     private static readonly System.Collections.Generic.HashSet<IntPtr> _registered = new();
 
-    public static void RegisterBar(Window window, double height)
+    public static void RegisterBar(MainWindow window, double height)
     {
+        // Gizli bir pencere ekranda yer ayırmasın
+        if (!window.IsVisible) return;
+        var area = window.ScreenArea;
+
         var helper = new WindowInteropHelper(window);
         IntPtr hwnd = helper.Handle;
         if (hwnd == IntPtr.Zero) return;
@@ -57,8 +61,7 @@ public static class AppBarInterop
         // Only send ABM_NEW if not already registered
         if (!_registered.Contains(hwnd))
         {
-            SHAppBarMessage(ABM_NEW, ref abd);
-            _registered.Add(hwnd);
+            if (SHAppBarMessage(ABM_NEW, ref abd) != 0) _registered.Add(hwnd);
         }
 
         // Get DPI Scaling
@@ -71,15 +74,14 @@ public static class AppBarInterop
             dpiY = source.CompositionTarget.TransformToDevice.M22;
         }
 
-        int screenWidthPx  = (int)(SystemParameters.PrimaryScreenWidth  * dpiX);
         int barHeightPx    = (int)(height * dpiY);
 
         // Set position at top using physical pixels
         abd.uEdge    = ABE_TOP;
-        abd.rc.left  = 0;
-        abd.rc.right = screenWidthPx;
-        abd.rc.top   = 0;
-        abd.rc.bottom = barHeightPx;
+        abd.rc.left   = (int)Math.Round(area.Left  * dpiX);
+        abd.rc.right  = (int)Math.Round(area.Right * dpiX);
+        abd.rc.top    = (int)Math.Round(area.Top   * dpiY);
+        abd.rc.bottom = abd.rc.top + barHeightPx;
 
         SHAppBarMessage(ABM_QUERYPOS, ref abd);
         SHAppBarMessage(ABM_SETPOS,   ref abd);
@@ -87,12 +89,14 @@ public static class AppBarInterop
         // Force window to correct position and size in WPF DIPs
         window.Dispatcher.BeginInvoke(() =>
         {
-            window.Left   = 0;
-            window.Top    = 0;
-            window.Width  = SystemParameters.PrimaryScreenWidth;
+            window.Left   = area.Left;
+            window.Top    = area.Top;
+            window.Width  = area.Width;
             window.Height = height;
         }, System.Windows.Threading.DispatcherPriority.Render);
     }
+
+    public static void Forget(IntPtr hwnd) => _registered.Remove(hwnd);
 
     public static void UnregisterBar(Window window)
     {

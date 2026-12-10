@@ -7,8 +7,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Windows.Devices.WiFi;
 using Windows.Security.Credentials;
+using Windows_10_MenuBar.Helpers;
 using Windows_10_MenuBar.Models;
-using Wpf.Ui.Common;
+using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace Windows_10_MenuBar.Services;
 
@@ -23,6 +24,8 @@ public class NetworkState
 
 public class NetworkService
 {
+    internal const string OpenWarning = "Açık ağ! Tekrar tıkla";
+
     // ── Wi-Fi loop ───────────────────────────────────────────────────────────
 
     public async Task RunLoopAsync(
@@ -37,42 +40,44 @@ public class NetworkService
 
             while (!ct.IsCancellationRequested)
             {
-                var adapters = await WiFiAdapter.FindAllAdaptersAsync().AsTask(ct);
-
-                if (adapters.Count == 0)
-                {
-                    bool hasNet = NetworkInterface.GetIsNetworkAvailable();
-                    await onStateChanged(new NetworkState
-                    {
-                        HasWifi     = false,
-                        IsEthernet  = hasNet,
-                        NetworkName = hasNet ? "Ethernet" : "Bağlantı Yok",
-                        Icon        = hasNet ? SymbolRegular.Desktop24 : SymbolRegular.Globe24,
-                    });
-                    try { await Task.Delay(10000, ct); } catch (OperationCanceledException) { break; }  // 5s → 10s
-                    continue;
-                }
-
-                var adapter = adapters[0];
                 try
                 {
-                    await adapter.ScanAsync().AsTask(ct);
-                    var available = adapter.NetworkReport.AvailableNetworks;
-                    var connected = await adapter.NetworkAdapter.GetConnectedProfileAsync().AsTask(ct);
-                    bool hasNet   = NetworkInterface.GetIsNetworkAvailable();
+                    var adapters = await WiFiAdapter.FindAllAdaptersAsync().AsTask(ct);
 
-                    var state = BuildState(available, connected, hasNet);
-                    await onStateChanged(state);
-                    UpdateNetworkList(networks, available, connected);
+                    if (adapters.Count == 0)
+                    {
+                        bool hasNet = NetworkInterface.GetIsNetworkAvailable();
+                        await onStateChanged(new NetworkState
+                        {
+                            HasWifi     = false,
+                            IsEthernet  = hasNet,
+                            NetworkName = hasNet ? "Ethernet" : "Bağlantı Yok",
+                            Icon        = hasNet ? SymbolRegular.Desktop24 : SymbolRegular.Globe24,
+                        });
+                    }
+                    else
+                    {
+                        var adapter = adapters[0];
+                        // Tarama başarısız olsa da bağlantı durumu güncellensin
+                        try { await adapter.ScanAsync().AsTask(ct); }
+                        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Error("wifi tarama", ex); }
+
+                        var available = adapter.NetworkReport.AvailableNetworks;
+                        var connected = await adapter.NetworkAdapter.GetConnectedProfileAsync().AsTask(ct);
+                        bool hasNet   = NetworkInterface.GetIsNetworkAvailable();
+
+                        await onStateChanged(BuildState(available, connected, hasNet));
+                        UpdateNetworkList(networks, available, connected);
+                    }
                 }
                 catch (OperationCanceledException) { break; }
-                catch { }
+                catch (Exception ex) { Log.Error("wifi döngüsü", ex); }
 
                 try { await Task.Delay(10000, ct); } catch (OperationCanceledException) { break; }  // 5s → 10s
             }
         }
         catch (OperationCanceledException) { }
-        catch { }
+        catch (Exception ex) { Log.Error("wifi", ex); }
     }
 
     // ── Commands ─────────────────────────────────────────────────────────────
@@ -88,29 +93,38 @@ public class NetworkService
             return;
         }
 
-        foreach (var n in all) { n.IsPasswordPromptVisible = false; if (n.StatusText == "Şifre Gerekli") n.StatusText = string.Empty; }
+        bool confirmedOpen = info.StatusText == OpenWarning;
+        foreach (var n in all)
+        {
+            n.IsPasswordPromptVisible = false;
+            if (n.StatusText is "Şifre Gerekli" or OpenWarning) n.StatusText = string.Empty;
+        }
 
+        bool isOpen = false;
         try
         {
             var adapters = await WiFiAdapter.FindAllAdaptersAsync();
             if (adapters.Count == 0) return;
 
-            var network = adapters[0].NetworkReport.AvailableNetworks.FirstOrDefault(n => n.Ssid == info.Ssid);
-            if (network != null)
+            var network = FindNetwork(adapters[0], info.Ssid);
+            if (network == null) { info.StatusText = "Ağ bulunamadı"; return; }
+
+            isOpen = IsOpen(network);
+            // Tanıdık adlı sahte açık ağa tek tıkla bağlanılmasın
+            if (isOpen && !confirmedOpen) { info.StatusText = OpenWarning; return; }
+
+            info.StatusText = "Bağlanıyor...";
+            var result = await adapters[0].ConnectAsync(
+                network, isOpen ? WiFiReconnectionKind.Manual : WiFiReconnectionKind.Automatic);
+            if (result.ConnectionStatus == WiFiConnectionStatus.Success)
             {
-                info.StatusText = "Bağlanıyor...";
-                var result = await adapters[0].ConnectAsync(network, WiFiReconnectionKind.Automatic);
-                if (result.ConnectionStatus == WiFiConnectionStatus.Success)
-                {
-                    info.StatusText = "Bağlı";
-                    foreach (var n in all) n.IsPasswordPromptVisible = false;
-                    return;
-                }
+                info.StatusText = "Bağlı";
+                return;
             }
         }
-        catch { }
+        catch (Exception ex) { Log.Error("wifi bağlantı", ex); }
 
-        foreach (var n in all) n.IsPasswordPromptVisible = false;
+        if (isOpen) { info.StatusText = "Bağlanamadı"; return; }
         info.IsPasswordPromptVisible = true;
         info.StatusText = "Şifre Gerekli";
     }
@@ -122,36 +136,50 @@ public class NetworkService
         try
         {
             var adapters = await WiFiAdapter.FindAllAdaptersAsync();
-            if (adapters.Count == 0) return;
-
-            var network = adapters[0].NetworkReport.AvailableNetworks.FirstOrDefault(n => n.Ssid == info.Ssid);
-            if (network == null) return;
+            var network = adapters.Count == 0 ? null : FindNetwork(adapters[0], info.Ssid);
+            if (network == null) { info.StatusText = "Ağ bulunamadı"; return; }
 
             var cred   = new PasswordCredential { Password = password };
             var result = await adapters[0].ConnectAsync(network, WiFiReconnectionKind.Automatic, cred);
 
-            info.StatusText              = result.ConnectionStatus == WiFiConnectionStatus.Success ? "Bağlı" : "Hatalı Şifre";
-            info.IsPasswordPromptVisible = result.ConnectionStatus == WiFiConnectionStatus.Success ? false : info.IsPasswordPromptVisible;
+            info.StatusText = result.ConnectionStatus switch
+            {
+                WiFiConnectionStatus.Success           => "Bağlı",
+                WiFiConnectionStatus.InvalidCredential => "Hatalı Şifre",
+                _                                      => "Bağlanamadı",
+            };
+            if (result.ConnectionStatus == WiFiConnectionStatus.Success) info.IsPasswordPromptVisible = false;
         }
-        catch { info.StatusText = "Hata"; }
+        catch (Exception ex) { Log.Error("wifi parola ile bağlantı", ex); info.StatusText = "Hata"; }
     }
+
+    // Aynı adda birden çok yayın varsa şifreli olanı seç
+    private static WiFiAvailableNetwork? FindNetwork(WiFiAdapter adapter, string ssid)
+        => adapter.NetworkReport.AvailableNetworks
+            .Where(n => n.Ssid == ssid)
+            .OrderBy(n => IsOpen(n) ? 1 : 0)
+            .FirstOrDefault();
+
+    private static bool IsOpen(WiFiAvailableNetwork network)
+        => network.SecuritySettings.NetworkAuthenticationType
+           == Windows.Networking.Connectivity.NetworkAuthenticationType.Open80211;
 
     public async Task ForgetAsync(WifiInfo info)
     {
         if (info == null) return;
+        if (!WifiProfile.CanForget(info.Ssid)) { info.StatusText = "Unutulamadı"; return; }
         try
         {
-            var p = new Process();
-            p.StartInfo = new ProcessStartInfo("netsh", $"wlan delete profile name=\"{info.Ssid}\"")
-                { UseShellExecute = false, CreateNoWindow = true };
-            p.Start();
-            p.WaitForExit();
+            using var p = Process.Start(WifiProfile.DeleteCommand(info.Ssid));
+            if (p == null) { info.StatusText = "Unutulamadı"; return; }
+            await p.WaitForExitAsync();
+            if (p.ExitCode != 0) { info.StatusText = "Unutulamadı"; return; }
 
-            info.StatusText = "Unutuldu";
             info.IsPasswordPromptVisible = false;
             if (info.IsConnected) await DisconnectAsync(info);
+            info.StatusText = "Unutuldu"; // DisconnectAsync yazıyı temizliyor
         }
-        catch { }
+        catch (Exception ex) { Log.Error("wifi unutma", ex); info.StatusText = "Unutulamadı"; }
     }
 
     public async Task DisconnectAsync(WifiInfo info)
@@ -164,7 +192,7 @@ public class NetworkService
             info.IsConnected = false;
             info.StatusText  = string.Empty;
         }
-        catch { }
+        catch (Exception ex) { Log.Error("wifi bağlantı kesme", ex); info.StatusText = "Kesilemedi"; }
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
