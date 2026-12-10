@@ -43,7 +43,6 @@ Gereksinimler: Windows 10 (19041+) veya Windows 11 ve [.NET 10 SDK](https://dotn
 ```powershell
 git clone https://github.com/umutlab/windows-menubar-v2.git
 cd windows-menubar-v2
-git switch fix/security-and-bugs
 dotnet run --project Windows-10-MenuBar -c Release
 ```
 
