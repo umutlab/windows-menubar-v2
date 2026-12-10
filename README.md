@@ -36,9 +36,18 @@ Görseller, medya kontrolü kapatılarak ve örnek konum (Ankara) seçilerek al�
 
 ## Kurulum
 
-Bu fork için hazır kurulum dosyası yayımlanmadı; kaynaktan derlenir.
+### Hazır paket
 
-Gereksinimler: Windows 10 (19041+) veya Windows 11 ve [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+1. [Releases](https://github.com/umutlab/windows-menubar-v2/releases/latest) sayfasından `WindowsMenuBar-…-win-x64.zip` dosyasını indirin.
+2. Zip'i bir klasöre çıkarın ve `Windows-10-MenuBar.exe` dosyasını çalıştırın. .NET kurmanız gerekmez.
+
+Dosya dijital olarak imzalı olmadığı için Windows SmartScreen uyarı gösterebilir.
+
+Gereksinim: Windows 10 (19041+) veya Windows 11, 64 bit.
+
+### Kaynaktan derleme
+
+[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) gerekir.
 
 ```powershell
 git clone https://github.com/umutlab/windows-menubar-v2.git
